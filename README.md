@@ -64,4 +64,4 @@ npm test
 
 One-time setup: repo **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
-To redeploy without a code change: **Actions → Test and deploy → Run workflow**.
+To redeploy without a code change: **Actions → Test then deploy → Run workflow**.
