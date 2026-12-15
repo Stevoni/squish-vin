@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Squish VIN Generator</title>
+  <meta name="description" content="Convert 17-character VINs to 10-character squish VINs. Runs entirely in your browser.">
+  <style>
+    :root {
+      --bg: #f7f7f5; --fg: #1d1d1b; --muted: #6b6b66; --card: #fff;
+      --border: #dcdcd6; --accent: #2457c5; --ok: #1b7a3a; --warn: #a15c00; --err: #b3261e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #161615; --fg: #ececea; --muted: #9a9a94; --card: #20201f;
+        --border: #3a3a37; --accent: #7aa2ff; --ok: #5fcf85; --warn: #f0b04a; --err: #ff7b72;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--fg);
+      font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    main { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+    h1 { margin: 0 0 4px; font-size: 1.75rem; }
+    p.lede { margin: 0 0 24px; color: var(--muted); }
+    label { display: block; font-weight: 600; margin-bottom: 6px; }
+    textarea {
+      width: 100%; min-height: 160px; padding: 12px; resize: vertical;
+      font: 15px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+      background: var(--card); color: var(--fg);
+      border: 1px solid var(--border); border-radius: 8px;
+    }
+    textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 24px; }
+    button {
+      padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--card); color: var(--fg);
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    .summary { color: var(--muted); font-size: 14px; margin-bottom: 8px; }
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%; border-collapse: collapse; background: var(--card);
+      border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+    }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 13px; color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; white-space: nowrap; }
+    .squish { font-weight: 700; font-size: 1.05em; }
+    .vin .drop { color: var(--muted); text-decoration: line-through; }
+    .nowrap { white-space: nowrap; }
+    .status { font-size: 14px; }
+    .ok { color: var(--ok); } .warn { color: var(--warn); } .err { color: var(--err); }
+    .copy { padding: 2px 8px; font-size: 12px; }
+    details { margin-top: 32px; color: var(--muted); font-size: 14px; }
+    summary { cursor: pointer; color: var(--fg); font-weight: 600; }
+    footer { margin-top: 32px; font-size: 13px; color: var(--muted); }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Squish VIN Generator</h1>
+  <p class="lede">Paste one or more 17-character VINs, one per line. Everything runs in your browser; nothing is sent anywhere.</p>
+
+  <label for="input">VINs</label>
+  <textarea id="input" spellcheck="false" autocomplete="off"
+    placeholder="1FD0X5GT8HED88162&#10;1FDUF5GY5BEC88382"></textarea>
+
+  <div class="actions">
+    <button id="copyAll" class="primary" disabled>Copy all squish VINs</button>
+    <button id="copyCsv" disabled>Copy as CSV</button>
+    <button id="clear">Clear</button>
+  </div>
+
+  <div id="summary" class="summary"></div>
+  <div class="table-wrap">
+    <table id="results" hidden>
+      <thead>
+        <tr><th>VIN</th><th>Squish VIN</th><th>Region</th><th>Status</th><th></th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <details>
+    <summary>What is a squish VIN?</summary>
+    <p>A squish VIN is a 10-character key made from a 17-character VIN: positions 1&ndash;8 (manufacturer and vehicle descriptor) plus positions 10&ndash;11 (model year and plant). The check digit (position 9) and serial number (positions 12&ndash;17) are dropped. It identifies a vehicle's make, model and configuration, and is used mainly by North American insurers for rating.</p>
+    <p>Position 9 is a mandatory check digit only for North American (VINs starting 1&ndash;5) and Chinese (L) vehicles, so this page only warns about a bad check digit there. Elsewhere it is often a filler character. VINs from before 1981 were 5&ndash;13 characters with no standard format and cannot be squished.</p>
+  </details>
+
+  <footer>
+    <a href="https://github.com/stevoni/squish-vin">Source on GitHub</a> &middot; MIT License
+  </footer>
+</main>
+
+<script src="squish.js"></script>
+<script>
+(function () {
+  'use strict';
+  var input = document.getElementById('input');
+  var table = document.getElementById('results');
+  var tbody = table.querySelector('tbody');
+  var summary = document.getElementById('summary');
+  var copyAll = document.getElementById('copyAll');
+  var copyCsv = document.getElementById('copyCsv');
+  var results = [];
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // Show the VIN with the dropped positions (9 and 12-17) struck through.
+  function vinCell(r) {
+    var td = el('td', 'mono vin');
+    if (!r.squish) { td.textContent = r.vin || String(r.input).trim(); return td; }
+    td.appendChild(document.createTextNode(r.vin.slice(0, 8)));
+    td.appendChild(el('span', 'drop', r.vin.charAt(8)));
+    td.appendChild(document.createTextNode(r.vin.slice(9, 11)));
+    td.appendChild(el('span', 'drop', r.vin.slice(11)));
+    return td;
+  }
+
+  function statusCell(r) {
+    var td = el('td', 'status');
+    if (r.errors.length) { td.appendChild(el('span', 'err', r.errors.join(' '))); return td; }
+    if (r.warnings.length) { td.appendChild(el('span', 'warn', r.warnings.join(' '))); return td; }
+    if (r.checkDigit.valid) td.appendChild(el('span', 'ok', 'Check digit OK'));
+    else td.appendChild(el('span', '', 'Check digit not used in this region'));
+    return td;
+  }
+
+  function copy(text, button) {
+    var done = function () {
+      var old = button.textContent;
+      button.textContent = 'Copied';
+      setTimeout(function () { button.textContent = old; }, 1200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+    } else { fallbackCopy(text); done(); }
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (e) { /* ignore */ }
+    document.body.removeChild(ta);
+  }
+
+  function csvField(v) {
+    v = v == null ? '' : String(v);
+    return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+
+  function render() {
+    results = SquishVIN.squishMany(input.value);
+    tbody.textContent = '';
+    results.forEach(function (r) {
+      var tr = el('tr');
+      tr.appendChild(vinCell(r));
+      tr.appendChild(el('td', 'mono squish', r.squish || '—'));
+      tr.appendChild(el('td', 'nowrap', r.region || ''));
+      tr.appendChild(statusCell(r));
+      var tdCopy = el('td');
+      if (r.squish) {
+        var b = el('button', 'copy', 'Copy');
+        b.addEventListener('click', function () { copy(r.squish, b); });
+        tdCopy.appendChild(b);
+      }
+      tr.appendChild(tdCopy);
+      tbody.appendChild(tr);
+    });
+
+    var good = results.filter(function (r) { return r.squish; }).length;
+    var warned = results.filter(function (r) { return r.warnings.length; }).length;
+    var failed = results.length - good;
+    table.hidden = results.length === 0;
+    summary.textContent = results.length === 0 ? '' :
+      good + ' squished' + (warned ? ', ' + warned + ' with warnings' : '') +
+      (failed ? ', ' + failed + ' invalid' : '') + '.';
+    copyAll.disabled = copyCsv.disabled = good === 0;
+
+    try { localStorage.setItem('squish-vin-input', input.value); } catch (e) { /* ignore */ }
+  }
+
+  copyAll.addEventListener('click', function () {
+    copy(results.filter(function (r) { return r.squish; })
+      .map(function (r) { return r.squish; }).join('\n'), copyAll);
+  });
+
+  copyCsv.addEventListener('click', function () {
+    var rows = [['VIN', 'Squish VIN', 'Region', 'Status']];
+    results.forEach(function (r) {
+      rows.push([r.vin, r.squish || '', r.region || '',
+        r.errors.concat(r.warnings).join(' ') || 'OK']);
+    });
+    copy(rows.map(function (row) { return row.map(csvField).join(','); }).join('\n'), copyCsv);
+  });
+
+  document.getElementById('clear').addEventListener('click', function () {
+    input.value = ''; render(); input.focus();
+  });
+
+  input.addEventListener('input', render);
+
+  try { input.value = localStorage.getItem('squish-vin-input') || ''; } catch (e) { /* ignore */ }
+  render();
+  input.focus();
+})();
+</script>
+</body>
+</html>
