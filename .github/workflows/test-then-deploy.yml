@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only by default. The deploy job asks for the extra Pages permissions it needs.
+permissions:
+  contents: read
+
 # Only one deployment at a time; don't cancel one that's already running.
 concurrency:
   group: pages-${{ github.ref }}
